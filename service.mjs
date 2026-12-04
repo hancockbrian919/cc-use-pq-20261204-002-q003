@@ -9,15 +9,18 @@ import { evaluatePlan } from './operations/preview.mjs';
 import { coverage } from './operations/coverage.mjs';
 import { brokerHistory } from './operations/history.mjs';
 import { retainedUsage } from './operations/retained-usage.mjs';
+import { cancelHandover, confirmHandover, handoverRecord, handoversView, openHandover } from './operations/handovers.mjs';
 import { need } from './values.mjs';
 
 const actions = Object.freeze({
   initialize, capture: accept, propose, review, 'open-case': openCase, 'resolve-case': resolveCase,
+  'open-handover': openHandover, 'confirm-handover': confirmHandover, 'cancel-handover': cancelHandover,
 });
 
 const views = Object.freeze({
   audit, status, brokers: fleet, 'check-subscription': canSubscribe, 'grant-map': grantMap,
   coverage, deviations, 'delivery-plan': evaluatePlan, 'retained-usage': retainedUsage, frame: frameRecord, frames, 'case-record': caseRecord, 'proposal-record': proposalRecord,
+  'handover-record': handoverRecord, handovers: handoversView,
 });
 
 export const commands = Object.freeze({
@@ -35,6 +38,11 @@ export const commands = Object.freeze({
   'delivery-plan': '按现行资料预检声明的交付与隔离范围',
   'broker-history': '按当时已受理日志复查代理状态',
   'retained-usage': '核对留存记录及重新订阅时的资格',
+  'open-handover': '登记指定主题的留存交接（待正式依据）',
+  'confirm-handover': '凭正式交接依据确认留存接续与有效期',
+  'cancel-handover': '撤销尚未确认的留存交接',
+  'handover-record': '查单份留存交接及旧摘要现状',
+  handovers: '主管视图：可继续使用、仅留审计与缺失依据的交接清单',
   frame: '查询单条合成记录和交付诊断',
   frames: '分页查询代理历史',
   'open-case': '登记一条实际交付偏差',

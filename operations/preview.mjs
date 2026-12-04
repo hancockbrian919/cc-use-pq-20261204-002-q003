@@ -42,7 +42,7 @@ function reasons(sessions, requirements, deliveries) {
   };
 }
 
-function checkProbe(db, policy, probe) {
+function checkProbe(db, policy, probe, at) {
   const broker = policy.brokers.get(probe.broker);
   need(broker, 'unknown_broker', '核验对象代理未登记');
   const cursor = db.cursor(probe.broker);
@@ -56,7 +56,7 @@ function checkProbe(db, policy, probe) {
   if (!evaluated.allowed) {
     return { id: probe.id, broker: probe.broker, state: 'publish_denied', reason: evaluated.reason };
   }
-  const retained = retainedDecision(state.retained, account, broker, probe);
+  const retained = retainedDecision(state.retained, state.handovers, account, broker, probe, at);
   if (!retained.allowed) {
     return { id: probe.id, broker: probe.broker, state: 'publish_denied', reason: retained.reason };
   }
@@ -73,6 +73,6 @@ export function evaluatePlan(db, raw, at) {
   object(raw, 'delivery-plan', ['cases']);
   const probes = vector(raw.cases, 'cases', parseProbe, 1, 50, ({ id }) => id);
   const policy = knownPolicy(db, at, at);
-  const results = probes.map((probe) => checkProbe(db, policy, probe)).sort((a, b) => order(a.id, b.id));
+  const results = probes.map((probe) => checkProbe(db, policy, probe, at)).sort((a, b) => order(a.id, b.id));
   return { policy: policy.id, allMatch: results.every(({ state }) => state === 'meets_expectation'), results };
 }

@@ -1,25 +1,45 @@
 import { knownPolicy } from '../ledger/ingest.mjs';
 import { loadState } from '../broker/state.mjs';
 import { visibleRetained } from '../broker/retained.mjs';
+import { handoverAt, isConfirmed, isPending, retainedReadGate } from '../broker/handovers.mjs';
 import { sessionSnapshot } from '../broker/session.mjs';
 import { filter, matches } from '../mqtt/topics.mjs';
 import { id, integer, iso, need, object, order } from '../values.mjs';
 
-function affected(record, sessions) {
+function handoverSummary(handovers, record, at) {
+  const entry = handoverAt(handovers, record.topic);
+  if (!entry) return null;
+  const status = entry.cancelledAt !== null ? 'cancelled'
+    : isConfirmed(entry) ? (at > entry.validUntil ? 'expired' : 'confirmed') : 'pending_basis';
+  return {
+    id: entry.id, status, basis: entry.basis, basisMissing: isPending(entry),
+    validUntil: entry.validUntil ? iso(entry.validUntil) : null,
+    graceUntil: entry.graceUntil ? iso(entry.graceUntil) : null,
+  };
+}
+
+function affected(record, sessions, handovers, at) {
   const current = [];
   const loses = [];
+  const handoverBlocked = [];
   for (const session of sessions) {
     const filters = session.filters.filter((entry) => entry.receiveRetained && matches(entry.filter, record.topic));
     if (!filters.length) continue;
     const approved = filters.filter((entry) => entry.allowed);
-    if (approved.length) {
-      current.push({ session: session.id, qos: Math.min(record.qos, Math.max(...approved.map(({ qos }) => qos))) });
-    } else {
+    if (!approved.length) {
       const reasons = [...new Set(filters.map(({ reason }) => reason))].sort(order);
       loses.push({ session: session.id, reasons });
+      continue;
     }
+    // 再次订阅能否读到留存，还要核对该主体是否真的接管用途以及记录有效期/宽限期。
+    const gate = retainedReadGate(handovers, record, session.principal, at);
+    if (!gate.allowed) {
+      handoverBlocked.push({ session: session.id, principal: session.principal, reason: gate.reason });
+      continue;
+    }
+    current.push({ session: session.id, qos: Math.min(record.qos, Math.max(...approved.map(({ qos }) => qos))) });
   }
-  return { eligibleIfResubscribed: current, excludedByGrant: loses };
+  return { eligibleIfResubscribed: current, excludedByGrant: loses, excludedByHandover: handoverBlocked };
 }
 
 export function retainedUsage(db, raw, at) {
@@ -39,14 +59,20 @@ export function retainedUsage(db, raw, at) {
   const candidates = [...state.retained.values()].filter(({ topic }) => topic > after && (!requested || matches(requested, topic)))
     .sort((a, b) => order(a.topic, b.topic));
   const items = candidates.slice(0, limit).map((record) => {
-    const reason = suppressed.get(record.topic);
-    const use = affected(record, sessions);
+    const grantReason = suppressed.get(record.topic);
+    const handover = handoverSummary(state.handovers, record, at);
+    const expired = handover?.status === 'expired';
+    const use = affected(record, sessions, state.handovers, at);
+    let state2 = 'available';
+    if (expired) state2 = 'expired';
+    else if (grantReason) state2 = 'held';
     return {
       topic: record.topic, offset: record.offset, recordedAt: iso(record.at), publisher: record.principal,
-      state: reason ? 'held' : 'available', reason: reason ?? null,
-      eligibleIfResubscribed: reason ? [] : use.eligibleIfResubscribed,
-      eligibleButHeld: reason ? use.eligibleIfResubscribed : [],
+      state: state2, reason: grantReason ?? null, handover,
+      eligibleIfResubscribed: state2 === 'available' ? use.eligibleIfResubscribed : [],
+      eligibleButHeld: state2 === 'held' ? use.eligibleIfResubscribed : [],
       excludedByGrant: use.excludedByGrant,
+      excludedByHandover: state2 === 'available' ? use.excludedByHandover : [],
     };
   });
   return { broker, policy: policy.id, confirmedThrough: cursor.floor,

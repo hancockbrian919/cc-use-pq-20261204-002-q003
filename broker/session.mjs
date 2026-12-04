@@ -25,19 +25,24 @@ export function reachable(state, policy, broker, topic, publishQos) {
   return delivery;
 }
 
-export function subscribe(state, policy, broker, session, account, entries) {
+export function subscribe(state, policy, broker, session, account, entries, at) {
   const results = [];
   for (const entry of entries) {
     let decision = subscribeGate(account, entry.filter, entry.qos, entry.receiveRetained);
     if (decision.allowed && session.filters.size >= account.maxFilters && !session.filters.has(entry.filter)) {
       decision = { allowed: false, reason: 'session_filter_limit' };
     }
-    let retained = [];
     if (decision.allowed) {
       session.filters.set(entry.filter, entry);
-      if (entry.receiveRetained) retained = onSubscribe(state.retained, policy, broker, entry);
+      if (entry.receiveRetained) {
+        const visibility = onSubscribe(state.retained, state.handovers, policy, broker, entry, account.id, at);
+        results.push({ filter: entry.filter, ...decision, ...visibility });
+      } else {
+        results.push({ filter: entry.filter, ...decision });
+      }
+    } else {
+      results.push({ filter: entry.filter, ...decision });
     }
-    results.push({ filter: entry.filter, ...decision, retained });
   }
   const all = results.every(({ allowed }) => allowed);
   const any = results.some(({ allowed }) => allowed);

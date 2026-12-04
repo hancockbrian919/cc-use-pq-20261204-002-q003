@@ -4,12 +4,13 @@ import { applyRetained, retainedDecision } from './retained.mjs';
 import { reachable, subscribe, unsubscribe } from './session.mjs';
 
 export function loadState(stored) {
-  const raw = stored ?? { sessions: [], retained: [], seen: [] };
+  const raw = stored ?? { sessions: [], retained: [], seen: [], handovers: [] };
   return {
     sessions: new Map(raw.sessions.map(({ filters, ...session }) =>
       [session.id, { ...session, filters: new Map(filters.map((entry) => [entry.filter, entry])) }])),
     retained: new Map(raw.retained.map((entry) => [entry.topic, entry])),
     seen: new Set(raw.seen),
+    handovers: raw.handovers ? [...raw.handovers] : [],
   };
 }
 
@@ -19,6 +20,7 @@ export function saveState(state) {
       ({ ...session, filters: [...filters.values()].sort((a, b) => order(a.filter, b.filter)) })),
     retained: [...state.retained.values()].sort((a, b) => order(a.topic, b.topic)),
     seen: [...state.seen].sort(order),
+    handovers: [...state.handovers].sort((a, b) => order(a.id, b.id)),
   };
 }
 
@@ -53,7 +55,7 @@ function publish(state, policy, broker, account, event) {
     return { state: 'denied', reason: authorization.reason, deliveries: [],
       comparison: compareDeliveries([], data.observed) };
   }
-  const retention = retainedDecision(state.retained, account, broker, data);
+  const retention = retainedDecision(state.retained, state.handovers, account, broker, data, event.at);
   if (!retention.allowed) {
     return { state: 'denied', reason: retention.reason, deliveries: [],
       comparison: compareDeliveries([], data.observed) };
@@ -80,7 +82,7 @@ export function decide(state, policy, brokerId, event) {
       state.sessions.delete(session.id);
       return { state: 'accepted', principal: session.principal, cause: data.cause };
     case 'subscribe':
-      return subscribe(state, policy, brokerId, session, account, data.entries);
+      return subscribe(state, policy, brokerId, session, account, data.entries, event.at);
     case 'unsubscribe':
       return unsubscribe(session, data.filters);
     case 'publish':
